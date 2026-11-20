@@ -162,6 +162,75 @@ func TestCommandRouting(t *testing.T) {
 	srv.expectLine(t, "PRIVMSG #test :Error: Podcast Index not configured", 3*time.Second)
 }
 
+// identifyServer scripts a server whose NickServ answers IDENTIFY with the
+// given lines. It reports JOINs and any other PRIVMSG sent to NickServ.
+func identifyServer(t *testing.T, replies []string) (*botTestServer, chan string, chan string) {
+	srv := newBotTestServer(t)
+	joins := make(chan string, 4)
+	toServices := make(chan string, 16)
+	go srv.serve(t, func(line string) []string {
+		switch {
+		case strings.HasPrefix(line, "NICK "):
+			return welcomeIRC(strings.TrimPrefix(line, "NICK "))
+		case line == "PRIVMSG NickServ :IDENTIFY hunter2":
+			return replies
+		case strings.HasPrefix(line, "PRIVMSG NickServ "):
+			toServices <- line
+		case strings.HasPrefix(line, "JOIN "):
+			joins <- strings.TrimPrefix(line, "JOIN ")
+		}
+		return nil
+	})
+	return srv, joins, toServices
+}
+
+func identifyConfig() *config.BotConfig {
+	return &config.BotConfig{
+		IrcNick:             "ppwatch",
+		IrcNickservPassword: "hunter2",
+		CommandName:         "ppwatch",
+		ChannelSubscriptions: map[string]map[string]bool{
+			"#test": {"https://example.com/feed.xml": true},
+		},
+	}
+}
+
+func TestIdentifyAnopePrivmsgReply(t *testing.T) {
+	srv, joins, toServices := identifyServer(t, []string{
+		":NickServ!services@services PRIVMSG ppwatch :This nickname is registered and protected.",
+		":NickServ!services@services PRIVMSG ppwatch :Password accepted - you are now recognized.",
+	})
+	startBot(t, identifyConfig(), srv)
+
+	select {
+	case ch := <-joins:
+		if ch != "#test" {
+			t.Fatalf("joined %q, want #test", ch)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("bot did not join after identifying")
+	}
+
+	select {
+	case line := <-toServices:
+		t.Fatalf("bot replied to NickServ: %q", line)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+func TestIdentifyFailureStillJoins(t *testing.T) {
+	srv, joins, _ := identifyServer(t, []string{
+		":NickServ!services@services NOTICE ppwatch :Password incorrect.",
+	})
+	startBot(t, identifyConfig(), srv)
+
+	select {
+	case <-joins:
+	case <-time.After(3 * time.Second):
+		t.Fatal("bot did not join after a failed identify")
+	}
+}
+
 func TestNormalizeURL(t *testing.T) {
 	cases := map[string]string{
 		"HTTP://Example.COM/Feed/":  "https://example.com/feed",

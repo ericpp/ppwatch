@@ -85,12 +85,25 @@ type Client struct {
 	handlers    []handlerEntry
 	awaiters    []*awaiter
 
+	loggedIn     chan struct{}
+	loggedInOnce sync.Once
+
 	done chan struct{}
 }
 
 // NewClient creates a client from the config.
 func NewClient(cfg Config) *Client {
-	return &Client{cfg: cfg, done: make(chan struct{})}
+	return &Client{cfg: cfg, loggedIn: make(chan struct{}), done: make(chan struct{})}
+}
+
+// LoggedIn returns a channel that is closed once the server reports the
+// client as logged in to an account (RPL_LOGGEDIN 900 or user mode +r).
+func (c *Client) LoggedIn() <-chan struct{} {
+	return c.loggedIn
+}
+
+func (c *Client) markLoggedIn() {
+	c.loggedInOnce.Do(func() { close(c.loggedIn) })
 }
 
 // OnConnected registers a handler invoked after registration (376/422).
@@ -116,10 +129,12 @@ func (c *Client) Nick() string {
 	return c.actualNick
 }
 
-// AwaitMessage arranges delivery of the next message from the given sender
-// matching re. Call the returned cancel function to release it unused.
+// AwaitMessage arranges delivery of messages from the given sender matching
+// re (a nil re matches everything) until timeout or cancel. Messages beyond
+// the channel buffer are dropped if the receiver falls behind. Call the
+// returned cancel function to release it.
 func (c *Client) AwaitMessage(sender string, re *regexp.Regexp, timeout time.Duration) (<-chan *Message, func()) {
-	ch := make(chan *Message, 1)
+	ch := make(chan *Message, 16)
 	a := &awaiter{sender: sender, re: re, ch: ch}
 	c.mu.Lock()
 	c.awaiters = append(c.awaiters, a)

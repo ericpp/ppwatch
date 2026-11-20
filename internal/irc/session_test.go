@@ -240,6 +240,52 @@ func TestPrivmsgDispatch(t *testing.T) {
 	}
 }
 
+func TestLoggedInSignal(t *testing.T) {
+	cases := map[string]string{
+		"900":     ":irc 900 ppwatch ppwatch!ppwatch@host ppwatch :You are now logged in as ppwatch",
+		"mode +r": ":NickServ MODE ppwatch +r",
+		"mode :r": ":ppwatch MODE ppwatch :+ir",
+	}
+	for name, line := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := newFakeIRCServer(t)
+			go srv.serve(t, func(l string) []string {
+				if strings.HasPrefix(l, "NICK ") {
+					return welcome(strings.TrimPrefix(l, "NICK "))
+				}
+				if l == "PRIVMSG NickServ :IDENTIFY hunter2" {
+					return []string{line}
+				}
+				return nil
+			})
+
+			client := NewClient(defaultConfig(portOf(t, srv)))
+			client.OnConnected(func(c *Client) error {
+				return c.Message("NickServ", "IDENTIFY hunter2")
+			})
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go func() { _ = client.Run(ctx) }()
+
+			select {
+			case <-client.LoggedIn():
+			case <-time.After(3 * time.Second):
+				t.Fatal("LoggedIn was not signalled")
+			}
+		})
+	}
+}
+
+func TestModeAdds(t *testing.T) {
+	cases := map[string]bool{"+r": true, "+iwr": true, "-x+r": true, "-r": false, "+i-r": false, "+iw": false}
+	for modes, want := range cases {
+		if got := modeAdds(modes, 'r'); got != want {
+			t.Errorf("modeAdds(%q) = %v, want %v", modes, got, want)
+		}
+	}
+}
+
 func TestSplitMessage(t *testing.T) {
 	long := strings.Repeat("word ", 120) // 600 chars
 	chunks := splitMessage(long, 400)

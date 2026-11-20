@@ -183,6 +183,15 @@ func (c *Client) Run(ctx context.Context) error {
 					c.mu.Unlock()
 				}
 
+			case "900": // RPL_LOGGEDIN
+				c.markLoggedIn()
+
+			case "MODE":
+				if len(msg.Params) >= 2 && strings.EqualFold(msg.Params[0], c.Nick()) &&
+					modeAdds(msg.Params[1], 'r') {
+					c.markLoggedIn()
+				}
+
 			case "376", "422": // end of MOTD or no MOTD
 				if !registered {
 					registered = true
@@ -235,6 +244,24 @@ func (c *Client) matchAwaiters(m *Message) {
 		default:
 		}
 	}
+}
+
+// modeAdds reports whether a mode string such as "+iwx-z+r" sets mode.
+func modeAdds(modes string, mode rune) bool {
+	adding := true
+	for _, ch := range modes {
+		switch ch {
+		case '+':
+			adding = true
+		case '-':
+			adding = false
+		case mode:
+			if adding {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // parseLine parses one IRC protocol line into a Message; returns nil for

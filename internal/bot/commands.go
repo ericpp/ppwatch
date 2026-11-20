@@ -34,22 +34,9 @@ func (b *Bot) setupHandlers(c *irc.Client) {
 		}
 
 		if b.Config.IrcNickservPassword != "" {
-			log.Printf("Identifying with NickServ...")
-			re := regexp.MustCompile(`Password accepted|identified`)
-			ch, cancel := c.AwaitMessage("NickServ", re, identifyTimeout)
-			if err := c.Message("NickServ", "IDENTIFY "+b.Config.IrcNickservPassword); err != nil {
-				cancel()
+			if err := b.identify(c); err != nil {
 				return err
 			}
-			select {
-			case <-ch:
-				log.Printf("NickServ identify accepted")
-			case <-time.After(identifyTimeout):
-				log.Printf("NickServ identify timed out")
-				cancel()
-				return fmt.Errorf("NickServ identify timed out")
-			}
-			cancel()
 		}
 
 		for channel := range b.Config.ChannelSubscriptions {
@@ -85,7 +72,7 @@ func (b *Bot) setupHandlers(c *irc.Client) {
 
 	// Private message commands (no ! prefix)
 	c.OnMessage(func(m *irc.Message) bool {
-		return !m.ToChannel()
+		return !m.ToChannel() && !isServicesNick(m.Nick)
 	}, func(c *irc.Client, m *irc.Message) {
 		parts := strings.Fields(m.Text)
 		if len(parts) == 0 || m.Nick == "" {
@@ -93,6 +80,51 @@ func (b *Bot) setupHandlers(c *irc.Client) {
 		}
 		b.RouteCommand(m.Nick, m.Nick, parts, "")
 	})
+}
+
+var (
+	identifySuccessRe = regexp.MustCompile(`(?i)password accepted|now recognized|identified for|already identified`)
+	identifyFailureRe = regexp.MustCompile(`(?i)password incorrect|isn't registered|not registered|suspended|invalid`)
+)
+
+// identify sends IDENTIFY to NickServ and waits for a result. A failure or
+// timeout is logged but not returned, so the bot still joins its channels;
+// only an error sending the command is returned.
+func (b *Bot) identify(c *irc.Client) error {
+	log.Printf("Identifying with NickServ...")
+	replies, cancel := c.AwaitMessage("NickServ", nil, identifyTimeout)
+	defer cancel()
+	if err := c.Message("NickServ", "IDENTIFY "+b.Config.IrcNickservPassword); err != nil {
+		return err
+	}
+
+	timeout := time.After(identifyTimeout)
+	for {
+		select {
+		case m := <-replies:
+			log.Printf("NickServ: %s", m.Text)
+			switch {
+			case identifySuccessRe.MatchString(m.Text):
+				log.Printf("NickServ identify accepted")
+				return nil
+			case identifyFailureRe.MatchString(m.Text):
+				log.Printf("NickServ identify failed; continuing unidentified")
+				return nil
+			}
+		case <-c.LoggedIn():
+			log.Printf("NickServ identify accepted (server reports logged in)")
+			return nil
+		case <-timeout:
+			log.Printf("NickServ identify timed out; continuing unidentified")
+			return nil
+		}
+	}
+}
+
+// isServicesNick reports whether nick looks like an IRC services bot
+// (NickServ, ChanServ, ...), which must never receive command replies.
+func isServicesNick(nick string) bool {
+	return strings.HasSuffix(strings.ToLower(nick), "serv")
 }
 
 // RouteCommand routes a ppwatch command to the appropriate handler.
