@@ -4,6 +4,7 @@ package rss
 
 import (
 	"encoding/xml"
+	"log"
 	"strings"
 	"time"
 )
@@ -63,6 +64,7 @@ func FindClosestLiveItem(items []LiveItem) (LiveItem, bool) {
 		}
 		start, err := parseTime(item.Start)
 		if err != nil {
+			log.Printf("Ignoring liveItem with unparseable start=%q (status=%q)", item.Start, item.Status)
 			continue
 		}
 		delta := start.Sub(now).Seconds()
@@ -90,6 +92,7 @@ func parseTime(s string) (time.Time, error) {
 	normalized := strings.ReplaceAll(s, "Z", "+00:00")
 	layouts := []string{
 		time.RFC3339,
+		"2006-01-02T15:04:05-0700", // offset without a colon
 		"2006-01-02T15:04:05.999999999-07:00",
 		"2006-01-02T15:04:05.999999999",
 		"2006-01-02T15:04:05",

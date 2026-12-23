@@ -1,6 +1,9 @@
 package rss
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 const sampleFeed = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:podcast="https://podcastindex.org/namespace/1.0">
@@ -63,5 +66,41 @@ func TestIsLiveCaseInsensitive(t *testing.T) {
 	item.Status = "ended"
 	if item.IsLive() {
 		t.Error("ended should not be live")
+	}
+}
+
+func TestParseTimeOffsets(t *testing.T) {
+	want := time.Date(2026, 12, 23, 3, 0, 0, 0, time.UTC)
+	for _, s := range []string{
+		"2026-12-22T21:00:00-0600",
+		"2026-12-22T21:00:00-06:00",
+		"2026-12-23T03:00:00Z",
+	} {
+		got, err := parseTime(s)
+		if err != nil {
+			t.Errorf("parseTime(%q): %v", s, err)
+			continue
+		}
+		if !got.Equal(want) {
+			t.Errorf("parseTime(%q) = %v, want %v", s, got, want)
+		}
+	}
+}
+
+// A live item whose start offset has no colon must not be skipped in favor
+// of an older ended item.
+func TestFindClosestLiveItemOffsetWithoutColon(t *testing.T) {
+	now := time.Now()
+	central := time.FixedZone("", -6*60*60)
+	items := []LiveItem{
+		{Status: "live", Start: now.In(central).Format("2006-01-02T15:04:05-0700")},
+		{Status: "ended", Start: now.AddDate(0, -3, 0).UTC().Format(time.RFC3339)},
+	}
+	closest, ok := FindClosestLiveItem(items)
+	if !ok {
+		t.Fatal("no closest item")
+	}
+	if !closest.IsLive() {
+		t.Errorf("closest = %+v, want the live item", closest)
 	}
 }
